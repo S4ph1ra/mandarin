@@ -51,8 +51,20 @@ const PARAMETRES = {
     dailyCountLabel: "Mots par jour",
     dailyLevelLabel: "Niveau des mots du jour",
     tonesLabel: "Pinyin en couleur selon le ton",
+    voiceSourceLabel: "Source de la voix (boutons 🔊)",
+    voiceSourceHelp: "Automatique : la voix chinoise de l'appareil si elle existe, sinon un service en ligne (aucune voix à installer).",
+    voiceMissing: "⚠️ Le fichier prononciation.js n'est pas à jour : remplace-le par la dernière version pour pouvoir choisir la source de la voix.",
+    voiceDeviceFound: "Voix chinoise de l'appareil : trouvée ✅",
+    voiceDeviceMissing: "Voix chinoise de l'appareil : absente ❌ (le mode Internet fonctionne sans elle)",
+    voiceTest: "🔊 Tester la voix",
+    voiceTestOnline: "🌐 Tester les services en ligne",
+    voiceTesting: "Test en cours... (tu vas entendre le mot « 你好 »)",
+    voiceTestOk: (name) => "✅ Lecture réussie avec : " + name + ".",
+    voiceTestFail: "❌ Aucun son : touche à nouveau le bouton, ou teste les services en ligne.",
+    voiceOnlineNone: "❌ Aucun service en ligne ne répond depuis ta connexion. Essaie avec une autre connexion (Wi‑Fi ou données mobiles).",
+    voiceDeviceName: "la voix de l'appareil",
     speechLabel: "Vitesse de la voix",
-    speechHelp: "Pour les boutons 🔊 (si ton appareil a une voix chinoise).",
+    speechHelp: "Pour les boutons 🔊 (surtout pour la voix de l'appareil).",
     revisionsTitle: "Révisions : réglages par défaut",
     revisionsModeLabel: "Type d'exercice",
     revisionsDirectionLabel: "Sens des questions",
@@ -113,6 +125,12 @@ const PARTICLE_SPEEDS = [
     { value: 1.6, label: "Rapide" }
 ];
 
+const VOICE_SOURCES = [
+    { value: "auto", label: "Automatique" },
+    { value: "device", label: "Voix de l'appareil" },
+    { value: "online", label: "Internet" }
+];
+
 const SPEECH_RATES = [
     { value: 0.6, label: "Très lente" },
     { value: 0.8, label: "Lente" },
@@ -155,6 +173,7 @@ export const DEFAULTS = {
     particles: { enabled: true, amount: 1, speed: 1 },
     tones: true,
     speechRate: 0.8,
+    voiceSource: "auto",
     dailyWords: { enabled: true, count: 1, level: "mix" },
     revisions: { mode: "qcm", direction: "zh-fr", count: 10, pinyin: true }
 };
@@ -184,6 +203,7 @@ export function normalizeSettings(raw) {
         },
         tones: r.tones !== false,
         speechRate: pick(SPEECH_RATES, r.speechRate, DEFAULTS.speechRate),
+        voiceSource: pick(VOICE_SOURCES, r.voiceSource, DEFAULTS.voiceSource),
         dailyWords: {
             enabled: (r.dailyWords || {}).enabled !== false,
             count: pick(DAILY_COUNTS, (r.dailyWords || {}).count, DEFAULTS.dailyWords.count),
@@ -375,7 +395,7 @@ function row(label, control, help) {
 
     if (help) {
         const note = create("p", "", help);
-        note.style.cssText = "margin: 6px 0 0; font-size: 12px; color: #82766F;";
+        note.style.cssText = "margin: 6px 0 0; font-size: 12px; color: #82766F; white-space: pre-line;";
         wrapper.appendChild(note);
     }
 
@@ -401,6 +421,17 @@ function particlesHelp() {
     if (status === "reduced-motion") return PARAMETRES.particlesReduced;
     if (status === "disabled-in-file") return PARAMETRES.particlesOffInFile;
     return "";
+}
+
+// Résultat du dernier test de voix (gardé entre deux affichages de la page)
+let audioTestMessage = "";
+
+// Explique l'état de la voix
+function voiceHelp() {
+    const audio = window.MANDARIN_AUDIO;
+    if (!audio) return PARAMETRES.voiceMissing;
+
+    return PARAMETRES.voiceSourceHelp + " " + (audio.hasDeviceVoice() ? PARAMETRES.voiceDeviceFound : PARAMETRES.voiceDeviceMissing);
 }
 
 // Explique pourquoi le mot du jour ne fonctionnerait pas
@@ -538,6 +569,51 @@ function start() {
 
         learning.appendChild(row(PARAMETRES.tonesLabel,
             yesNo(settings.tones, value => update(s => { s.tones = value; }))));
+        learning.appendChild(row(PARAMETRES.voiceSourceLabel,
+            segmented(VOICE_SOURCES, settings.voiceSource, value => { audioTestMessage = ""; update(s => { s.voiceSource = value; }); }),
+            voiceHelp()));
+
+        if (window.MANDARIN_AUDIO) {
+            const audio = window.MANDARIN_AUDIO;
+            const testBox = create("div");
+            testBox.style.cssText = "display: flex; flex-wrap: wrap; gap: 10px; align-items: center;";
+
+            const testVoice = create("button", "secondary-btn", PARAMETRES.voiceTest);
+            testVoice.type = "button";
+            testVoice.addEventListener("click", () => {
+                audioTestMessage = PARAMETRES.voiceTesting;
+                const pending = audio.speak(audio.sample);      // lancé tout de suite (obligatoire sur tablette)
+                render();
+
+                pending.then(result => {
+                    audioTestMessage = result.ok
+                        ? PARAMETRES.voiceTestOk(result.via === "device" ? PARAMETRES.voiceDeviceName : (audio.labels[result.via] || result.via))
+                        : PARAMETRES.voiceTestFail;
+                    render();
+                });
+            });
+            testBox.appendChild(testVoice);
+
+            const testOnline = create("button", "secondary-btn", PARAMETRES.voiceTestOnline);
+            testOnline.type = "button";
+            testOnline.addEventListener("click", () => {
+                audioTestMessage = PARAMETRES.voiceTesting;
+                const pending = audio.testProviders();
+                render();
+
+                pending.then(results => {
+                    const working = results.filter(item => item.ok);
+
+                    audioTestMessage = results.map(item => (item.ok ? "✅ " : "❌ ") + item.label).join("   ·   ") +
+                        (working.length === 0 ? "\n" + PARAMETRES.voiceOnlineNone : "");
+                    render();
+                });
+            });
+            testBox.appendChild(testOnline);
+
+            learning.appendChild(row("", testBox, audioTestMessage));
+        }
+
         learning.appendChild(row(PARAMETRES.speechLabel,
             segmented(SPEECH_RATES, settings.speechRate, value => update(s => { s.speechRate = value; })),
             PARAMETRES.speechHelp));
