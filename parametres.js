@@ -56,6 +56,14 @@ const PARAMETRES = {
     voiceMissing: "⚠️ Le fichier prononciation.js n'est pas à jour : remplace-le par la dernière version pour pouvoir choisir la source de la voix.",
     voiceDeviceFound: "Voix chinoise de l'appareil : trouvée ✅",
     voiceDeviceMissing: "Voix chinoise de l'appareil : absente ❌ (le mode Internet fonctionne sans elle)",
+    voiceKeyLabel: "Clé VoiceRSS (gratuite, recommandée si le son ne marche pas)",
+    voiceKeyHelp: "1) Va sur voicerss.org, crée un compte gratuit (une adresse e-mail suffit). 2) Copie ta « API Key ». 3) Colle-la ici. 350 lectures gratuites par jour, avec une vraie voix chinoise.",
+    voiceKeyPlaceholder: "Colle ta clé ici",
+    voiceKeySave: "Enregistrer la clé",
+    voiceKeyRemove: "Retirer la clé",
+    voiceKeySaved: "✅ Clé enregistrée sur ton compte.",
+    voiceKeyInvalid: "❌ Cette clé n'a pas le bon format (lettres et chiffres seulement, sans espaces).",
+    voiceKeyActive: "✅ Une clé est enregistrée : VoiceRSS est utilisé en premier.",
     voiceTest: "🔊 Tester la voix",
     voiceTestOnline: "🌐 Tester les services en ligne",
     voiceTesting: "Test en cours... (tu vas entendre le mot « 你好 »)",
@@ -174,6 +182,7 @@ export const DEFAULTS = {
     tones: true,
     speechRate: 0.8,
     voiceSource: "auto",
+    voiceRssKey: "",
     dailyWords: { enabled: true, count: 1, level: "mix" },
     revisions: { mode: "qcm", direction: "zh-fr", count: 10, pinyin: true }
 };
@@ -204,6 +213,7 @@ export function normalizeSettings(raw) {
         tones: r.tones !== false,
         speechRate: pick(SPEECH_RATES, r.speechRate, DEFAULTS.speechRate),
         voiceSource: pick(VOICE_SOURCES, r.voiceSource, DEFAULTS.voiceSource),
+        voiceRssKey: typeof r.voiceRssKey === "string" && /^[A-Za-z0-9]{8,64}$/.test(r.voiceRssKey) ? r.voiceRssKey : "",
         dailyWords: {
             enabled: (r.dailyWords || {}).enabled !== false,
             count: pick(DAILY_COUNTS, (r.dailyWords || {}).count, DEFAULTS.dailyWords.count),
@@ -574,6 +584,50 @@ function start() {
             voiceHelp()));
 
         if (window.MANDARIN_AUDIO) {
+            const keyBox = create("div");
+            keyBox.style.cssText = "display: flex; flex-wrap: wrap; gap: 10px; align-items: center;";
+
+            const keyInput = create("input", "note-title-input");
+            keyInput.type = "text";
+            keyInput.placeholder = PARAMETRES.voiceKeyPlaceholder;
+            keyInput.autocomplete = "off";
+            keyInput.setAttribute("autocapitalize", "none");
+            keyInput.style.cssText = "flex: 1; min-width: 200px; margin: 0; padding: 10px; font-size: 15px; font-weight: 400;";
+            keyBox.appendChild(keyInput);
+
+            const keyMessage = create("p", "", settings.voiceRssKey ? PARAMETRES.voiceKeyActive : "");
+            keyMessage.style.cssText = "margin: 8px 0 0; font-size: 13px; color: #453B37; flex-basis: 100%;";
+
+            const keySave = create("button", "secondary-btn", PARAMETRES.voiceKeySave);
+            keySave.type = "button";
+            keySave.addEventListener("click", () => {
+                const value = keyInput.value.trim();
+
+                if (!/^[A-Za-z0-9]{8,64}$/.test(value)) {
+                    keyMessage.textContent = PARAMETRES.voiceKeyInvalid;
+                    return;
+                }
+
+                audioTestMessage = PARAMETRES.voiceKeySaved;
+                update(s => { s.voiceRssKey = value; });
+            });
+            keyBox.appendChild(keySave);
+
+            if (settings.voiceRssKey) {
+                const keyRemove = create("button", "danger-btn", PARAMETRES.voiceKeyRemove);
+                keyRemove.type = "button";
+                keyRemove.addEventListener("click", () => {
+                    audioTestMessage = "";
+                    update(s => { s.voiceRssKey = ""; });
+                });
+                keyBox.appendChild(keyRemove);
+            }
+
+            keyBox.appendChild(keyMessage);
+            learning.appendChild(row(PARAMETRES.voiceKeyLabel, keyBox, PARAMETRES.voiceKeyHelp));
+        }
+
+        if (window.MANDARIN_AUDIO) {
             const audio = window.MANDARIN_AUDIO;
             const testBox = create("div");
             testBox.style.cssText = "display: flex; flex-wrap: wrap; gap: 10px; align-items: center;";
@@ -604,7 +658,7 @@ function start() {
                 pending.then(results => {
                     const working = results.filter(item => item.ok);
 
-                    audioTestMessage = results.map(item => (item.ok ? "✅ " : "❌ ") + item.label).join("   ·   ") +
+                    audioTestMessage = results.map(item => (item.ok ? "✅ " : "❌ ") + item.label + (!item.ok && item.message ? " (" + item.message + ")" : "")).join("\n") +
                         (working.length === 0 ? "\n" + PARAMETRES.voiceOnlineNone : "");
                     render();
                 });

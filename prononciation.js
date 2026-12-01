@@ -11,10 +11,11 @@
 // Réglage « Source de la voix » dans Paramètres : Automatique (la voix de
 // l'appareil si elle existe, sinon Internet), Tablette ou Internet.
 //
-// ⚠️ Les services en ligne ci-dessous ne sont pas des services officiels
-// prévus pour les sites : ils peuvent changer ou se couper sans prévenir.
-// Si l'un ne marche plus, le site essaie le suivant. La page Paramètres a un
-// bouton pour tester lesquels marchent chez toi.
+// ⚠️ Les trois services gratuits sans clé (Baidu, Google Traduction) ne sont
+// pas des services officiels prévus pour les sites : ils peuvent changer ou se
+// couper sans prévenir. La solution fiable : une clé VoiceRSS GRATUITE (compte
+// avec seulement une adresse e-mail, 350 lectures par jour), à coller dans
+// Paramètres. La page Paramètres a aussi un bouton pour tester les services.
 
 const PRONONCIATION = {
     rate: 0.8,                // vitesse (1 = normal, 0.7 = lent pour apprendre)
@@ -30,6 +31,8 @@ const PRONONCIATION = {
     googleCloudKey: "",
     googleCloudVoice: "cmn-CN-Standard-A",
 
+    voiceRssName: "VoiceRSS (ta clé)",
+    keyRefused: "clé refusée",
     noVoice: "Cet appareil n'a pas de voix chinoise. Dans Paramètres, choisis « Internet » ou « Automatique ».",
     offline: "Pas de connexion internet : l'audio en ligne ne marche pas hors ligne.",
     failed: "Impossible de lire l'audio en ligne. Touche à nouveau le bouton, ou teste les services dans Paramètres.",
@@ -54,6 +57,46 @@ const PROVIDERS = [
         url: (text) => "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=zh-CN&q=" + encodeURIComponent(text)
     }
 ];
+
+// Clé VoiceRSS enregistrée dans Paramètres (service officiel, gratuit avec un compte e-mail)
+function voiceRssKey() {
+    const saved = window.MANDARIN_SETTINGS && window.MANDARIN_SETTINGS.voiceRssKey;
+    return typeof saved === "string" && /^[A-Za-z0-9]{8,64}$/.test(saved) ? saved : "";
+}
+
+// Vitesse VoiceRSS : -10 (très lent) à 10 (très rapide), 0 = normal
+function voiceRssSpeed(rate) {
+    return Math.max(-10, Math.min(10, Math.round((rate - 1) * 15)));
+}
+
+// Demande l'audio à VoiceRSS. En cas d'erreur (clé refusée, quota dépassé), le service
+// répond par un texte : on le lit pour pouvoir t'expliquer le problème.
+async function voiceRssUrl(text, rate) {
+    const url = "https://api.voicerss.org/?key=" + voiceRssKey() + "&hl=zh-cn&c=MP3&f=44khz_16bit_mono&r=" +
+        voiceRssSpeed(rate) + "&src=" + encodeURIComponent(text);
+
+    try {
+        const response = await fetch(url);
+        const type = response.headers.get("content-type") || "";
+
+        if (!response.ok || /text|json/i.test(type)) {
+            const message = (await response.text()).replace(/^ERROR:\s*/i, "").slice(0, 100);
+            throw new Error(message || PRONONCIATION.keyRefused);
+        }
+
+        return URL.createObjectURL(await response.blob());
+    } catch (error) {
+        // Réseau ou autorisation du navigateur : on laisse le lecteur essayer l'adresse directement
+        if (error instanceof TypeError) return url;
+        throw error;
+    }
+}
+
+const VOICERSS = {
+    id: "voicerss",
+    label: PRONONCIATION.voiceRssName,
+    resolve: voiceRssUrl
+};
 
 // Vitesse Baidu : 1 (très lent) à 9 (très rapide), 5 = normal
 function baiduSpeed(rate) {
@@ -162,7 +205,7 @@ function getPlayer() {
 }
 
 // Lance une adresse audio : réussit dès que le son démarre
-function playUrl(url) {
+function playUrl(url, timeout) {
     const audio = getPlayer();
 
     return new Promise((resolve, reject) => {
@@ -185,7 +228,7 @@ function playUrl(url) {
 
         audio.addEventListener("playing", onPlaying);
         audio.addEventListener("error", onError);
-        timer = setTimeout(() => finish(false, new Error("trop long")), PRONONCIATION.timeout);
+        timer = setTimeout(() => finish(false, new Error("trop long")), timeout || PRONONCIATION.timeout);
 
         audio.src = url;
 
@@ -239,6 +282,9 @@ function orderedProviders() {
 
     if (index > 0) list.unshift(list.splice(index, 1)[0]);
 
+    // Avec une clé VoiceRSS, ce service officiel passe toujours en premier
+    if (voiceRssKey()) list.unshift(VOICERSS);
+
     return list;
 }
 
@@ -260,10 +306,16 @@ async function speakOnline(text) {
 
     const providers = orderedProviders();
 
+    // Un service qui répond après un appel réseau (VoiceRSS) : on « débloque » le lecteur
+    // tout de suite, pendant l'appui (obligatoire sur iPad / iPhone)
+    if (providers[0] && providers[0].resolve) playUrl(SILENCE, 300).catch(() => {});
+
     for (let i = 0; i < providers.length; i++) {
         try {
-            await playUrl(providers[i].url(text, rate));
-            rememberProvider(providers[i].id);
+            const url = providers[i].resolve ? await providers[i].resolve(text, rate) : providers[i].url(text, rate);
+            await playUrl(url);
+
+            if (providers[i].id !== "voicerss") rememberProvider(providers[i].id);
             return { ok: true, via: providers[i].id };
         } catch (error) {
             audio.pause();
@@ -311,21 +363,30 @@ export async function speak(text) {
 // Teste chaque service en ligne (utilisé par la page Paramètres)
 export async function testProviders() {
     const results = [];
+    const list = (voiceRssKey() ? [VOICERSS] : []).concat(PROVIDERS);
 
-    for (let i = 0; i < PROVIDERS.length; i++) {
-        const provider = PROVIDERS[i];
+    if (list[0] && list[0].resolve) playUrl(SILENCE, 300).catch(() => {});
+
+    for (let i = 0; i < list.length; i++) {
+        const provider = list[i];
         let ok = false;
+        let message = "";
 
         try {
-            await playUrl(provider.url(PRONONCIATION.sample, currentRate()));
+            const url = provider.resolve
+                ? await provider.resolve(PRONONCIATION.sample, currentRate())
+                : provider.url(PRONONCIATION.sample, currentRate());
+
+            await playUrl(url);
             ok = true;
             await pause(1300);          // le temps d'entendre le mot
         } catch (error) {
             ok = false;
+            message = error && error.message ? error.message : "";
         }
 
         getPlayer().pause();
-        results.push({ id: provider.id, label: provider.label, ok: ok });
+        results.push({ id: provider.id, label: provider.label, ok: ok, message: message });
     }
 
     return results;
@@ -337,7 +398,8 @@ window.MANDARIN_AUDIO = {
     testProviders: testProviders,
     hasDeviceVoice: hasDeviceVoice,
     sample: PRONONCIATION.sample,
-    labels: PROVIDERS.reduce((names, provider) => { names[provider.id] = provider.label; return names; }, { "google-cloud": "Google Cloud" })
+    hasKey: () => !!voiceRssKey(),
+    labels: PROVIDERS.reduce((names, provider) => { names[provider.id] = provider.label; return names; }, { "google-cloud": "Google Cloud", voicerss: PRONONCIATION.voiceRssName })
 };
 
 // ---------- AJOUT DES BOUTONS ----------
