@@ -133,3 +133,10 @@ export function initAuth({ onLogin, onLogout }) {
         }
     });
 }
+
+loginEmail.value = "";
+loginPassword.value = "";
+registerEmail.value = "";
+registerPassword.value = "";
+confirmPassword.value = "";
+backToLoginBtn.click();
