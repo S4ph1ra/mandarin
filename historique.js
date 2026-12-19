@@ -75,10 +75,12 @@ const HISTORIQUE = {
 };
 
 // ---------- DONNÉES ----------
-// { sessions: [{ t, mode, correct, total }], words: { "chinois|traduction": { n, m, last } } }
+// { sessions: [{ t, mode, correct, total }], words: { "chinois|traduction": { n, m, last } },
+//   count: nombre de révisions faites depuis le début, answers: nombre de réponses données depuis le début }
+// (la liste « sessions » ne garde que les dernières révisions ; count et answers, eux, ne sont jamais limités)
 //   n = essais, m = erreurs, last = dernière réponse
 
-let data = { sessions: [], words: {} };
+let data = { sessions: [], words: {}, count: 0, answers: 0 };
 let loadedFor = null;
 let saveTimer = null;
 let render = null;
@@ -107,13 +109,18 @@ function readLocal() {
     try {
         return normalize(JSON.parse(localStorage.getItem(storageKey())));
     } catch (error) {
-        return { sessions: [], words: {} };
+        return { sessions: [], words: {}, count: 0, answers: 0 };
     }
+}
+
+// Nombre de réponses données dans une liste de révisions
+function sumAnswers(sessions) {
+    return sessions.reduce((sum, item) => sum + item.total, 0);
 }
 
 // Remet les données au bon format (au cas où elles seraient abîmées)
 export function normalize(raw) {
-    const clean = { sessions: [], words: {} };
+    const clean = { sessions: [], words: {}, count: 0, answers: 0 };
     if (!raw || typeof raw !== "object") return clean;
 
     (Array.isArray(raw.sessions) ? raw.sessions : []).forEach(item => {
@@ -143,6 +150,11 @@ export function normalize(raw) {
     });
 
     clean.sessions.sort((a, b) => a.t - b.t);
+
+    // Totaux depuis le début (calculés avant de couper la liste)
+    clean.count = Math.max(Number(raw.count) || 0, clean.sessions.length);
+    clean.answers = Math.max(Number(raw.answers) || 0, sumAnswers(clean.sessions));
+
     clean.sessions = clean.sessions.slice(-HISTORIQUE.maxSessions);
 
     return clean;
@@ -153,8 +165,13 @@ export function mergeData(a, b) {
     const sessions = {};
     a.sessions.concat(b.sessions).forEach(item => { sessions[item.t] = item; });
 
-    const merged = { sessions: Object.keys(sessions).map(key => sessions[key]), words: {} };
+    const merged = { sessions: Object.keys(sessions).map(key => sessions[key]), words: {}, count: 0, answers: 0 };
     merged.sessions.sort((x, y) => x.t - y.t);
+
+    // On garde le plus grand total connu (appareil ou compte)
+    merged.count = Math.max(a.count || 0, b.count || 0, merged.sessions.length);
+    merged.answers = Math.max(a.answers || 0, b.answers || 0, sumAnswers(merged.sessions));
+
     merged.sessions = merged.sessions.slice(-HISTORIQUE.maxSessions);
 
     [a.words, b.words].forEach(words => {
@@ -180,7 +197,7 @@ function save() {
             k: key, n: data.words[key].n, m: data.words[key].m, last: data.words[key].last
         }));
 
-        setDoc(userDoc("stats", "history"), { sessions: data.sessions, words: words }).catch(error => {
+        setDoc(userDoc("stats", "history"), { sessions: data.sessions, words: words, count: data.count || 0, answers: data.answers || 0 }).catch(error => {
             console.warn("Historique non enregistré sur le compte :", error);
         });
     }, 1500);
@@ -205,6 +222,12 @@ export function recordAnswer(word, correct) {
 export function logSession(summary) {
     if (!state.user || !summary || !(summary.total > 0)) return;
 
+    // Totaux depuis le début (la liste ci-dessous, elle, est limitée)
+    const previousCount = Math.max(data.count || 0, data.sessions.length);
+    const previousAnswers = Math.max(data.answers || 0, sumAnswers(data.sessions));
+    data.count = previousCount + 1;
+    data.answers = previousAnswers + summary.total;
+
     data.sessions.push({
         t: Date.now(),
         mode: String(summary.mode || ""),
@@ -219,7 +242,7 @@ export function logSession(summary) {
 async function loadHistory() {
     if (!state.user) {
         loadedFor = null;
-        data = { sessions: [], words: {} };
+        data = { sessions: [], words: {}, count: 0, answers: 0 };
         return;
     }
 
@@ -273,8 +296,8 @@ export function computeSummary(history, categories) {
     });
 
     return {
-        sessions: history.sessions.length,
-        answers: total,
+        sessions: Math.max(history.count || 0, history.sessions.length),
+        answers: Math.max(history.answers || 0, total),
         success: total > 0 ? Math.round(correct / total * 100) : 0,
         words: Object.keys(known).length,
         mastered: mastered
@@ -597,7 +620,7 @@ function start() {
         reset.addEventListener("click", () => {
             if (!confirm(HISTORIQUE.confirmReset)) return;
 
-            data = { sessions: [], words: {} };
+            data = { sessions: [], words: {}, count: 0, answers: 0 };
             save();
             render();
         });
