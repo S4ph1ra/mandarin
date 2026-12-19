@@ -8,23 +8,14 @@
 const CACHE_NAME = "mandarin-v1";
 
 const APP_FILES = [
-    "./",
-    "index.html",
-    "style.css",
-    "script.js",
-    "config.js",
-    "state.js",
-    "firebase.js",
-    "ui.js",
-    "navigation.js",
-    "auth.js",
-    "vocabulary.js",
-    "notes.js",
-    "dashboard.js",
-    "revisions.js",
-    "ecriture.js",
-    "offline.js",
-    "favicon.png"
+    "./", "index.html", "style.css", "manifest.webmanifest",
+    "script.js", "config.js", "state.js", "firebase.js", "ui.js", "navigation.js",
+    "auth.js", "vocabulary.js", "notes.js", "dashboard.js", "revisions.js", "ecriture.js",
+    "offline.js", "traducteur.js", "reorganiser.js", "particules.js", "prononciation.js",
+    "progression-hsk.js", "tons-couleur.js", "tri-mots.js", "sauvegarde.js", "trace-libre.js",
+    "tablette.js", "parametres.js", "entrainement-trace.js", "fenetre-flottante.js",
+    "mot-du-jour.js", "mots-hsk.js", "historique.js",
+    "favicon.png", "icon-180.png", "icon-192.png", "icon-512.png"
 ];
 
 // Sites externes dont on garde une copie (Firebase, tracé des caractères)
