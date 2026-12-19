@@ -127,6 +127,12 @@ export function initAuth({ onLogin, onLogout }) {
 
         if (user) {
             loginMessage.textContent = "";
+            loginEmail.value = "";
+            loginPassword.value = "";
+            registerEmail.value = "";
+            registerPassword.value = "";
+            confirmPassword.value = "";
+            backToLoginBtn.click();
             await onLogin();
         } else {
             onLogout();
@@ -134,9 +140,4 @@ export function initAuth({ onLogin, onLogout }) {
     });
 }
 
-loginEmail.value = "";
-loginPassword.value = "";
-registerEmail.value = "";
-registerPassword.value = "";
-confirmPassword.value = "";
-backToLoginBtn.click();
+
