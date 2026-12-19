@@ -127,6 +127,12 @@ export function initAuth({ onLogin, onLogout }) {
 
         if (user) {
             loginMessage.textContent = "";
+            Et loginEmail.value = "";
+            loginPassword.value = "";
+            registerEmail.value = "";
+            registerPassword.value = "";
+            confirmPassword.value = "";
+            backToLoginBtn.click();
             await onLogin();
         } else {
             onLogout();
