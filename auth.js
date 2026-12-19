@@ -127,7 +127,7 @@ export function initAuth({ onLogin, onLogout }) {
 
         if (user) {
             loginMessage.textContent = "";
-            Et loginEmail.value = "";
+            loginEmail.value = "";
             loginPassword.value = "";
             registerEmail.value = "";
             registerPassword.value = "";
