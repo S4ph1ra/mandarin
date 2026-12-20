@@ -70,6 +70,8 @@ const HISTORIQUE = {
         match: "Association de paires",
         timed: "Défi chrono",
         eval: "Évaluation notée",
+        draw: "Dessin des sinogrammes",
+        sentence: "Traduction de phrases",
         eclair: "Révision éclair ⚡"
     }
 };
