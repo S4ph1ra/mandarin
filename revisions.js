@@ -1,9 +1,10 @@
 // =====================================================
 // REVISIONS.JS : RÉVISIONS GÉNÉRÉES À PARTIR DE TON VOCABULAIRE
 // =====================================================
-// Dix façons de réviser, créées toutes seules :
+// Douze façons de réviser, créées toutes seules :
 //   flashcards, sinogrammes seuls, QCM, réponse écrite, QCM du pinyin,
-//   écrire le pinyin, vrai ou faux, association de paires, défi chrono, évaluation.
+//   écrire le pinyin, vrai ou faux, association de paires, défi chrono, évaluation,
+//   dessin des sinogrammes (avec un support), traduction de phrases.
 // Les mots que tu rates sont retenus (sur ton compte) pour pouvoir les revoir.
 // Les textes et réglages sont juste en dessous.
 
@@ -39,7 +40,9 @@ const REVISIONS = {
         { id: "truefalse", label: "Vrai ou faux", help: "On te propose une traduction : est-elle correcte ?" },
         { id: "match", label: "Association de paires", help: "Relie chaque caractère à sa traduction, par manches de 6 mots." },
         { id: "timed", label: "Défi chrono", help: "QCM en rafale : réponds au plus grand nombre de questions avant la fin du temps." },
-        { id: "eval", label: "Évaluation notée (sur 20)", help: "QCM et réponses écrites mélangés, avec une note sur 20." }
+        { id: "eval", label: "Évaluation notée (sur 20)", help: "QCM et réponses écrites mélangés, avec une note sur 20." },
+        { id: "draw", label: "Dessiner les sinogrammes (avec un support)", help: "On te donne le sens du mot : dessine-le au doigt, trait par trait, avec le contour comme support. Le site vérifie chaque trait et compte les erreurs." },
+        { id: "sentence", label: "Traduire une phrase", help: "On te montre la phrase d'exemple d'un mot de ton vocabulaire : traduis-la, puis compare avec l'aide des mots que tu connais." }
     ],
 
     directions: [
@@ -61,6 +64,46 @@ const REVISIONS = {
     counts: [5, 10, 20, 0],          // 0 = tous les mots
     timedSeconds: 60,                // durée du défi chrono
     matchPairsPerRound: 6,           // paires par manche (association)
+
+    // ----- Dessiner les sinogrammes -----
+    supportLabel: "Support de tracé",
+    supports: [
+        { id: "outline", label: "Avec le contour du caractère (facile)" },
+        { id: "none", label: "Sans contour, aide après des erreurs (difficile)" }
+    ],
+    drawAsk: "Dessine ce mot en chinois :",
+    drawHelp: "Trace chaque caractère au doigt, trait par trait.",
+    drawReveal: "Je ne sais pas : voir la réponse",
+    drawRevealed: "réponse demandée",
+    drawPerfect: "✅ Parfait, aucune erreur !",
+    drawGood: (count) => "✅ Bien dessiné (" + count + (count > 1 ? " erreurs" : " erreur") + ").",
+    drawBad: (count) => "❌ Trop d'erreurs (" + count + "). Bonne réponse : ",
+    drawMistakes: (count) => count + (count > 1 ? " erreurs de trait" : " erreur de trait"),
+    drawUnavailable: "Impossible de charger le tracé de ce mot (connexion ?). Cette question est passée.",
+    drawSkip: "Passer cette question",
+    noHanzi: "Aucun de ces mots ne contient de caractère chinois à dessiner.",
+    noHanziTool: "L'outil de tracé n'est pas chargé : vérifie ta connexion.",
+
+    drawSize: 150,                   // taille d'un caractère (pixels)
+    drawAllowedMistakes: 2,          // erreurs de trait acceptées par caractère (au-delà : raté)
+    drawHintAfterMisses: 2,          // le trait à tracer est montré après N erreurs
+    drawLeniency: 1.3,               // tolérance du tracé (1 = strict, 1.5 = souple)
+    drawStrokeColor: "#741E29",
+    drawOutlineColor: "#E8DED5",
+    drawDrawingColor: "#A92732",
+    drawHighlightColor: "#A92732",
+
+    // ----- Traduire une phrase -----
+    askSentence: "Traduis cette phrase en français :",
+    sentencePlaceholder: "Écris ta traduction (facultatif)...",
+    sentenceReveal: "Voir l'aide",
+    sentenceKeyWord: "Mot de la phrase : ",
+    sentenceGlossTitle: "Les mots que tu connais dans cette phrase :",
+    sentenceCompare: "Compare avec ta traduction : l'avais-tu comprise ?",
+    sentenceKnew: "✅ Je l'avais comprise",
+    sentenceMissed: "❌ À revoir",
+    sentenceMaxGlosses: 12,          // nombre maximum de mots expliqués
+    noExamples: "Aucun de ces mots n'a de phrase d'exemple : ajoute-en dans ton vocabulaire (champ « Exemple »).",
 
     noWords: "Ajoute d'abord des mots dans ton vocabulaire pour pouvoir réviser.",
     needFour: "Il faut au moins 4 mots dans ton vocabulaire pour cet exercice.",
@@ -246,7 +289,25 @@ function usesShown(mode) {
 }
 
 function usesPinyinHelp(mode) {
-    return !needsPinyin(mode);
+    return !needsPinyin(mode) && mode !== "sentence";
+}
+
+// Le choix du support (avec ou sans contour) ne concerne que le dessin
+function usesSupport(mode) {
+    return mode === "draw";
+}
+
+// Seulement les caractères chinois (on ignore ponctuation, lettres...)
+function hanChars(text) {
+    return Array.from(text || "").filter(char => /\p{Script=Han}/u.test(char));
+}
+
+function hasHanzi(word) {
+    return hanChars(word.chinese).length > 0;
+}
+
+function hasExample(word) {
+    return String(word.example || "").trim().length > 0;
 }
 
 function usesCount(mode) {
@@ -270,6 +331,7 @@ function allWords() {
                 pinyin: word.pinyin || "",
                 translation: word.translation,
                 hsk: word.hsk || "",
+                example: word.example || "",
                 categoryId: category.id,
                 addedAt: word.addedAt || 0,
                 order: list.length
@@ -508,6 +570,16 @@ function makeQuestion(word, all) {
         return { word: word, direction: "zh-fr", type: "flashcards", options: null, charactersOnly: true };
     }
 
+    // Dessin : on donne le sens, il faut dessiner le mot
+    if (mode === "draw") {
+        return { word: word, direction: "fr-zh", type: "draw", options: null };
+    }
+
+    // Traduire la phrase d'exemple du mot
+    if (mode === "sentence") {
+        return { word: word, direction: "zh-fr", type: "sentence", options: null };
+    }
+
     // Pinyin : QCM ou réponse écrite
     if (mode === "pinyin-qcm") {
         return { word: word, direction: "zh-pinyin", type: "qcm", options: buildOptions(word, all, "zh-pinyin", false) };
@@ -561,7 +633,7 @@ let timer = null;
 let timeLabel = null;
 let timeFill = null;
 
-const settings = { source: "all", mode: "qcm", direction: "zh-fr", shown: "zh", count: 10, pinyin: true };
+const settings = { source: "all", mode: "qcm", direction: "zh-fr", shown: "zh", count: 10, pinyin: true, support: "outline" };
 
 function clearTimer() {
     if (timer) {
@@ -658,6 +730,7 @@ function promptBlock(question) {
 }
 
 function answerText(question) {
+    if (question.type === "sentence") return question.word.chinese + (question.word.pinyin ? " (" + question.word.pinyin + ")" : "") + " = " + question.word.translation;
     if (question.direction === "pinyin-fr") return question.word.translation + " (" + question.word.chinese + ")";
     if (question.direction === "zh-fr") return question.word.translation;
     if (question.direction === "zh-pinyin") return question.word.pinyin;
@@ -665,6 +738,7 @@ function answerText(question) {
 }
 
 function promptText(question) {
+    if (question.type === "sentence") return question.word.example;
     if (question.direction === "fr-zh") return question.word.translation;
     if (question.direction === "pinyin-fr") return question.word.pinyin + " (" + question.word.chinese + ")";
     return question.word.chinese + (question.direction === "zh-fr" && question.word.pinyin ? " (" + question.word.pinyin + ")" : "");
@@ -721,6 +795,9 @@ function validateSetup(pool, all, emptyMessage) {
     } else if (needsOptions(mode) && all.length < 4) {
         return REVISIONS.needFour;
     }
+
+    if (mode === "draw" && pool.filter(hasHanzi).length === 0) return REVISIONS.noHanzi;
+    if (mode === "sentence" && pool.filter(hasExample).length === 0) return REVISIONS.noExamples;
 
     if (mode === "match" && pool.length < 2) return REVISIONS.needTwo;
 
@@ -809,6 +886,14 @@ function renderSetup() {
         )));
     }
 
+    if (usesSupport(settings.mode)) {
+        grid.appendChild(field(REVISIONS.supportLabel, selectOf(
+            REVISIONS.supports.map(option => ({ value: option.id, label: option.label })),
+            settings.support,
+            value => { settings.support = value; }
+        )));
+    }
+
     if (usesCount(settings.mode)) {
         grid.appendChild(field(REVISIONS.countLabel, selectOf(
             REVISIONS.counts.map(count => ({ value: count, label: count === 0 ? REVISIONS.countAll : String(count) })),
@@ -882,8 +967,17 @@ function startSession(pool, all, wantedCount) {
     clearTimer();
 
     // Les exercices de pinyin ne gardent que les mots qui ont un pinyin
-    const usedPool = needsPinyin(settings.mode) ? pool.filter(hasPinyin) : pool;
-    const usedAll = needsPinyin(settings.mode) ? all.filter(hasPinyin) : all;
+    let usedPool = pool;
+    let usedAll = all;
+
+    if (needsPinyin(settings.mode)) {
+        usedPool = pool.filter(hasPinyin);
+        usedAll = all.filter(hasPinyin);
+    } else if (settings.mode === "draw") {
+        usedPool = pool.filter(hasHanzi);          // seulement les mots avec des sinogrammes
+    } else if (settings.mode === "sentence") {
+        usedPool = pool.filter(hasExample);        // seulement les mots avec une phrase d'exemple
+    }
 
     session = {
         all: usedAll,
@@ -961,6 +1055,18 @@ function renderQuestion() {
     container.appendChild(header());
 
     const question = session.questions[session.index];
+
+    // Ces deux exercices construisent eux-mêmes leur consigne
+    if (question.type === "draw") {
+        renderDraw(question);
+        return;
+    }
+
+    if (question.type === "sentence") {
+        renderSentence(question);
+        return;
+    }
+
     container.appendChild(promptBlock(question));
 
     if (question.type === "flashcards") renderFlashcard(question);
@@ -1103,6 +1209,244 @@ function renderTyped(question, isPinyin) {
     });
 
     input.focus();
+}
+
+// ---------- DESSIN DES SINOGRAMMES ----------
+
+// Retire la question en cours (sans la compter) et passe à la suivante
+function skipQuestion() {
+    session.questions.splice(session.index, 1);
+    session.index--;
+    goNext();
+}
+
+function renderDraw(question) {
+    const characters = hanChars(question.word.chinese);
+
+    // Consigne : le sens du mot (jamais les caractères), et le pinyin en aide
+    const block = el("div");
+    block.style.cssText = "margin: 18px 0;";
+
+    const ask = el("p", "", REVISIONS.drawAsk);
+    ask.style.cssText = "margin: 0 0 10px; font-size: 13px; color: #82766F;";
+    block.appendChild(ask);
+
+    const main = el("p", "", question.word.translation);
+    main.style.cssText = "margin: 0; font-size: 26px; font-weight: 600; color: var(--dark-red);";
+    block.appendChild(main);
+
+    if (settings.pinyin && question.word.pinyin) {
+        const hint = el("p", "", question.word.pinyin);
+        hint.style.cssText = "margin: 6px 0 0; font-size: 16px; color: #82766F;";
+        block.appendChild(hint);
+    }
+
+    container.appendChild(block);
+
+    const status = el("p", "", "");
+    status.style.cssText = "margin: 12px 0 0; font-weight: 600; color: #82766F; text-align: center;";
+
+    const actions = el("div");
+    actions.style.cssText = "display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 12px;";
+
+    // Si l'outil de tracé n'a pas pu se charger, on ne peut pas évaluer
+    if (!window.HanziWriter) {
+        status.textContent = REVISIONS.noHanziTool;
+        container.appendChild(status);
+        actions.appendChild(secondaryButton(REVISIONS.drawSkip, skipQuestion));
+        container.appendChild(actions);
+        return;
+    }
+
+    const board = el("div");
+    board.style.cssText = "display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; margin: 10px 0;";
+    container.appendChild(board);
+
+    status.textContent = REVISIONS.drawHelp;
+    container.appendChild(status);
+    container.appendChild(actions);
+
+    const writers = [];
+    let finished = 0;        // caractères dessinés jusqu'au bout
+    let unavailable = 0;     // caractères dont le tracé n'a pas pu être chargé
+    let mistakes = 0;        // erreurs de trait au total
+    let over = false;        // la question est terminée
+
+    function checkDone() {
+        if (over || finished + unavailable < characters.length) return;
+        over = true;
+        actions.innerHTML = "";
+
+        // Aucun caractère n'a pu être évalué : on passe la question
+        if (finished === 0) {
+            status.textContent = REVISIONS.drawUnavailable;
+            actions.appendChild(secondaryButton(REVISIONS.drawSkip, skipQuestion));
+            return;
+        }
+
+        const correct = mistakes <= REVISIONS.drawAllowedMistakes * finished;
+
+        record(question, correct, REVISIONS.drawMistakes(mistakes));
+
+        if (mistakes === 0) status.textContent = REVISIONS.drawPerfect;
+        else if (correct) status.textContent = REVISIONS.drawGood(mistakes);
+        else status.textContent = REVISIONS.drawBad(mistakes) + answerText(question);
+
+        status.style.color = correct ? "#1E6B3E" : "#8B1E2B";
+        container.appendChild(nextButton());
+    }
+
+    characters.forEach(char => {
+        const card = el("div", "hanzi-card");
+        const box = el("div", "hanzi-box");
+        box.style.width = REVISIONS.drawSize + "px";
+        box.style.height = REVISIONS.drawSize + "px";
+        card.appendChild(box);
+        board.appendChild(card);
+
+        const writer = window.HanziWriter.create(box, char, {
+            width: REVISIONS.drawSize,
+            height: REVISIONS.drawSize,
+            padding: 8,
+            showOutline: settings.support === "outline",
+            strokeColor: REVISIONS.drawStrokeColor,
+            outlineColor: REVISIONS.drawOutlineColor,
+            drawingColor: REVISIONS.drawDrawingColor,
+            highlightColor: REVISIONS.drawHighlightColor,
+            leniency: REVISIONS.drawLeniency,
+            onLoadCharDataError: () => {
+                box.innerHTML = "";
+                unavailable++;
+                checkDone();
+            }
+        });
+
+        writers.push(writer);
+
+        writer.quiz({
+            showHintAfterMisses: REVISIONS.drawHintAfterMisses,
+            leniency: REVISIONS.drawLeniency,
+            onComplete: summary => {
+                mistakes += (summary && summary.totalMistakes) || 0;
+                finished++;
+                checkDone();
+            }
+        });
+    });
+
+    // Je ne sais pas : on montre la réponse, la question compte comme ratée
+    actions.appendChild(secondaryButton(REVISIONS.drawReveal, () => {
+        if (over) return;
+        over = true;
+
+        writers.forEach(writer => {
+            try {
+                writer.cancelQuiz();
+                writer.animateCharacter();
+            } catch (error) {
+                // rien à montrer pour ce caractère
+            }
+        });
+
+        record(question, false, REVISIONS.drawRevealed);
+
+        actions.innerHTML = "";
+        status.textContent = REVISIONS.bad + answerText(question);
+        status.style.color = "#8B1E2B";
+        container.appendChild(nextButton());
+    }));
+}
+
+// ---------- TRADUIRE UNE PHRASE ----------
+
+// Les mots du vocabulaire qu'on retrouve dans la phrase (dans l'ordre de la phrase)
+function sentenceGlosses(sentence, all, keyWord) {
+    const found = all.filter(word => word.chinese && word !== keyWord && sentence.indexOf(word.chinese) !== -1);
+
+    // On retire les mots contenus dans un mot plus long déjà trouvé (ex : 好 dans 你好)
+    const kept = found.filter(word => !found.some(other =>
+        other !== word &&
+        other.chinese.length > word.chinese.length &&
+        other.chinese.indexOf(word.chinese) !== -1
+    ));
+
+    kept.sort((a, b) => sentence.indexOf(a.chinese) - sentence.indexOf(b.chinese));
+
+    return kept.slice(0, REVISIONS.sentenceMaxGlosses);
+}
+
+function renderSentence(question) {
+    const word = question.word;
+
+    const block = el("div");
+    block.style.cssText = "margin: 18px 0;";
+
+    const ask = el("p", "", REVISIONS.askSentence);
+    ask.style.cssText = "margin: 0 0 10px; font-size: 13px; color: #82766F;";
+    block.appendChild(ask);
+
+    const sentence = el("p", "", word.example);
+    sentence.style.cssText = "margin: 0; font-size: 30px; font-weight: 600; color: var(--dark-red); line-height: 1.4;";
+    block.appendChild(sentence);
+
+    container.appendChild(block);
+
+    const input = el("textarea", "note-content-input");
+    input.placeholder = REVISIONS.sentencePlaceholder;
+    input.style.cssText = "min-height: 90px; font-size: 16px; margin-bottom: 12px;";
+    container.appendChild(input);
+
+    const zone = el("div");
+    container.appendChild(zone);
+
+    const reveal = primaryButton(REVISIONS.sentenceReveal, () => {
+        reveal.style.display = "none";
+        input.disabled = true;
+
+        // Le mot de la phrase, puis les autres mots du vocabulaire qu'on y retrouve
+        const key = el("p", "", REVISIONS.sentenceKeyWord + word.chinese + (word.pinyin ? " (" + word.pinyin + ")" : "") + " = " + word.translation);
+        key.style.cssText = "margin: 0 0 12px; font-size: 16px; font-weight: 600; color: #453B37;";
+        zone.appendChild(key);
+
+        const glosses = sentenceGlosses(word.example, session.all, word);
+
+        if (glosses.length > 0) {
+            const title = el("p", "", REVISIONS.sentenceGlossTitle);
+            title.style.cssText = "margin: 0 0 8px; font-size: 13px; color: #82766F;";
+            zone.appendChild(title);
+
+            const list = el("div");
+            list.style.cssText = "display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px;";
+
+            glosses.forEach(gloss => {
+                const chip = el("span", "", gloss.chinese + (gloss.pinyin ? " · " + gloss.pinyin : "") + " : " + gloss.translation);
+                chip.style.cssText = "padding: 6px 12px; background: #F8F5F0; border-radius: 10px; font-size: 14px; color: #453B37;";
+                list.appendChild(chip);
+            });
+
+            zone.appendChild(list);
+        }
+
+        const compare = el("p", "", REVISIONS.sentenceCompare);
+        compare.style.cssText = "margin: 0 0 10px; font-size: 14px; color: #82766F;";
+        zone.appendChild(compare);
+
+        const choices = el("div");
+        choices.style.cssText = "display: flex; gap: 10px; flex-wrap: wrap;";
+
+        function answer(isCorrect) {
+            record(question, isCorrect, input.value.trim());
+
+            choices.style.display = "none";
+            zone.appendChild(nextButton());
+        }
+
+        choices.appendChild(primaryButton(REVISIONS.sentenceKnew, () => answer(true)));
+        choices.appendChild(secondaryButton(REVISIONS.sentenceMissed, () => answer(false)));
+        zone.appendChild(choices);
+    });
+
+    container.appendChild(reveal);
 }
 
 // Vrai ou faux
