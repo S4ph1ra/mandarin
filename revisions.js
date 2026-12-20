@@ -42,7 +42,7 @@ const REVISIONS = {
         { id: "timed", label: "Défi chrono", help: "QCM en rafale : réponds au plus grand nombre de questions avant la fin du temps." },
         { id: "eval", label: "Évaluation notée (sur 20)", help: "QCM et réponses écrites mélangés, avec une note sur 20." },
         { id: "draw", label: "Dessiner les sinogrammes (avec un support)", help: "On te donne le sens du mot : dessine-le au doigt, trait par trait, avec le contour comme support. Le site vérifie chaque trait et compte les erreurs." },
-        { id: "sentence", label: "Traduire une phrase", help: "On te montre la phrase d'exemple d'un mot de ton vocabulaire : traduis-la, puis compare avec l'aide des mots que tu connais." }
+        { id: "sentence", label: "Traduire une phrase", help: "On te montre une phrase en chinois : traduis-la, puis compare avec le corrigé. Les phrases viennent au hasard de Tatoeba (avec internet) ou de tes propres exemples." }
     ],
 
     directions: [
@@ -104,6 +104,23 @@ const REVISIONS = {
     sentenceMissed: "❌ À revoir",
     sentenceMaxGlosses: 12,          // nombre maximum de mots expliqués
     noExamples: "Aucun de ces mots n'a de phrase d'exemple : ajoute-en dans ton vocabulaire (champ « Exemple »).",
+
+    // ----- Traduire une phrase : d'où viennent les phrases -----
+    sentenceSourceLabel: "Source des phrases",
+    sentenceSources: [
+        { id: "web", label: "Phrases au hasard avec corrigé (internet)" },
+        { id: "mine", label: "Mes phrases d'exemple" }
+    ],
+    searching: "Recherche d'une phrase…",
+    noSentenceFound: "Aucune phrase trouvée pour ce mot.",
+    noPhrasesFile: "Le fichier phrases.js est introuvable : ajoute-le au site.",
+    sentenceError: "Impossible de chercher une phrase.",
+    retry: "Réessayer",
+    anotherSentence: "🎲 Autre phrase",
+    useMyExample: "Utiliser ma phrase d'exemple",
+    correctionLabel: "Corrigé",
+    sentenceCompareKey: "Compare ta traduction avec le corrigé : l'avais-tu comprise ?",
+    needOnline: "Pas de connexion internet : choisis « Mes phrases d'exemple » comme source.",
 
     noWords: "Ajoute d'abord des mots dans ton vocabulaire pour pouvoir réviser.",
     needFour: "Il faut au moins 4 mots dans ton vocabulaire pour cet exercice.",
@@ -295,6 +312,11 @@ function usesPinyinHelp(mode) {
 // Le choix du support (avec ou sans contour) ne concerne que le dessin
 function usesSupport(mode) {
     return mode === "draw";
+}
+
+// Le choix de la source des phrases ne concerne que « Traduire une phrase »
+function usesSentenceSource(mode) {
+    return mode === "sentence";
 }
 
 // Seulement les caractères chinois (on ignore ponctuation, lettres...)
@@ -633,7 +655,7 @@ let timer = null;
 let timeLabel = null;
 let timeFill = null;
 
-const settings = { source: "all", mode: "qcm", direction: "zh-fr", shown: "zh", count: 10, pinyin: true, support: "outline" };
+const settings = { source: "all", mode: "qcm", direction: "zh-fr", shown: "zh", count: 10, pinyin: true, support: "outline", sentenceSource: "web" };
 
 function clearTimer() {
     if (timer) {
@@ -730,7 +752,10 @@ function promptBlock(question) {
 }
 
 function answerText(question) {
-    if (question.type === "sentence") return question.word.chinese + (question.word.pinyin ? " (" + question.word.pinyin + ")" : "") + " = " + question.word.translation;
+    if (question.type === "sentence") {
+        const key = question.word.chinese + (question.word.pinyin ? " (" + question.word.pinyin + ")" : "") + " = " + question.word.translation;
+        return question.sentence && question.sentence.french ? question.sentence.french + " — " + key : key;
+    }
     if (question.direction === "pinyin-fr") return question.word.translation + " (" + question.word.chinese + ")";
     if (question.direction === "zh-fr") return question.word.translation;
     if (question.direction === "zh-pinyin") return question.word.pinyin;
@@ -738,7 +763,7 @@ function answerText(question) {
 }
 
 function promptText(question) {
-    if (question.type === "sentence") return question.word.example;
+    if (question.type === "sentence") return (question.sentence && question.sentence.chinese) || splitExample(question.word.example).chinese;
     if (question.direction === "fr-zh") return question.word.translation;
     if (question.direction === "pinyin-fr") return question.word.pinyin + " (" + question.word.chinese + ")";
     return question.word.chinese + (question.direction === "zh-fr" && question.word.pinyin ? " (" + question.word.pinyin + ")" : "");
@@ -797,7 +822,12 @@ function validateSetup(pool, all, emptyMessage) {
     }
 
     if (mode === "draw" && pool.filter(hasHanzi).length === 0) return REVISIONS.noHanzi;
-    if (mode === "sentence" && pool.filter(hasExample).length === 0) return REVISIONS.noExamples;
+    if (mode === "sentence" && settings.sentenceSource === "mine" && pool.filter(hasExample).length === 0) return REVISIONS.noExamples;
+
+    if (mode === "sentence" && settings.sentenceSource !== "mine") {
+        if (pool.filter(hasHanzi).length === 0) return REVISIONS.noHanzi;
+        if (typeof navigator !== "undefined" && navigator.onLine === false) return REVISIONS.needOnline;
+    }
 
     if (mode === "match" && pool.length < 2) return REVISIONS.needTwo;
 
@@ -894,6 +924,14 @@ function renderSetup() {
         )));
     }
 
+    if (usesSentenceSource(settings.mode)) {
+        grid.appendChild(field(REVISIONS.sentenceSourceLabel, selectOf(
+            REVISIONS.sentenceSources.map(option => ({ value: option.id, label: option.label })),
+            settings.sentenceSource,
+            value => { settings.sentenceSource = value; }
+        )));
+    }
+
     if (usesCount(settings.mode)) {
         grid.appendChild(field(REVISIONS.countLabel, selectOf(
             REVISIONS.counts.map(count => ({ value: count, label: count === 0 ? REVISIONS.countAll : String(count) })),
@@ -976,7 +1014,8 @@ function startSession(pool, all, wantedCount) {
     } else if (settings.mode === "draw") {
         usedPool = pool.filter(hasHanzi);          // seulement les mots avec des sinogrammes
     } else if (settings.mode === "sentence") {
-        usedPool = pool.filter(hasExample);        // seulement les mots avec une phrase d'exemple
+        // Avec internet : tout mot qui a des sinogrammes. Sinon : seulement les mots avec une phrase d'exemple.
+        usedPool = settings.sentenceSource === "mine" ? pool.filter(hasExample) : pool.filter(hasHanzi);
     }
 
     session = {
@@ -1359,6 +1398,27 @@ function renderDraw(question) {
 
 // ---------- TRADUIRE UNE PHRASE ----------
 
+// phrases.js est chargé à part : s'il manque, le reste du site fonctionne quand même
+let phrasesModule = null;
+
+const phrasesReady = import("./phrases.js")
+    .then(module => { phrasesModule = module; })
+    .catch(error => console.warn("phrases.js indisponible :", error));
+
+let sentenceToken = 0;      // identifie la question affichée (pour ignorer une réponse trop tardive)
+
+// Un exemple s'écrit : phrase en chinois (1re ligne), puis sa traduction (lignes suivantes)
+function splitExample(text) {
+    const lines = String(text || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    return { chinese: lines[0] || "", french: lines.slice(1).join(" ") };
+}
+
+// La phrase d'exemple écrite dans le vocabulaire
+function exampleSentence(word) {
+    const parts = splitExample(word.example);
+    return { id: null, chinese: parts.chinese, french: parts.french, pinyin: "", owner: "", url: "" };
+}
+
 // Les mots du vocabulaire qu'on retrouve dans la phrase (dans l'ordre de la phrase)
 function sentenceGlosses(sentence, all, keyWord) {
     const found = all.filter(word => word.chinese && word !== keyWord && sentence.indexOf(word.chinese) !== -1);
@@ -1377,30 +1437,112 @@ function sentenceGlosses(sentence, all, keyWord) {
 
 function renderSentence(question) {
     const word = question.word;
+    const web = settings.sentenceSource !== "mine";
+    const token = ++sentenceToken;
+    const stale = () => token !== sentenceToken || view !== "question";
+
+    let current = null;      // la phrase affichée
+    let loading = false;
 
     const block = el("div");
-    block.style.cssText = "margin: 18px 0;";
+    block.style.cssText = "margin: 18px 0 8px;";
 
     const ask = el("p", "", REVISIONS.askSentence);
     ask.style.cssText = "margin: 0 0 10px; font-size: 13px; color: #82766F;";
     block.appendChild(ask);
 
-    const sentence = el("p", "", word.example);
-    sentence.style.cssText = "margin: 0; font-size: 30px; font-weight: 600; color: var(--dark-red); line-height: 1.4;";
-    block.appendChild(sentence);
+    const sentenceLine = el("p", "", "");
+    sentenceLine.style.cssText = "margin: 0; min-height: 42px; font-size: 30px; font-weight: 600; color: var(--dark-red); line-height: 1.4;";
+    block.appendChild(sentenceLine);
 
     container.appendChild(block);
+
+    const status = el("p", "", "");
+    status.style.cssText = "margin: 0 0 12px; font-size: 14px; color: #82766F;";
+    container.appendChild(status);
 
     const input = el("textarea", "note-content-input");
     input.placeholder = REVISIONS.sentencePlaceholder;
     input.style.cssText = "min-height: 90px; font-size: 16px; margin-bottom: 12px;";
+    input.disabled = true;
     container.appendChild(input);
+
+    const controls = el("div");
+    controls.style.cssText = "display: flex; gap: 10px; flex-wrap: wrap;";
+    container.appendChild(controls);
 
     const zone = el("div");
     container.appendChild(zone);
 
-    const reveal = primaryButton(REVISIONS.sentenceReveal, () => {
-        reveal.style.display = "none";
+    // ----- La phrase est prête -----
+    function showSentence(sentence) {
+        current = sentence;
+        question.sentence = sentence;
+
+        sentenceLine.textContent = sentence.chinese;
+        status.textContent = "";
+        status.style.color = "#82766F";
+        input.disabled = false;
+
+        controls.innerHTML = "";
+        controls.appendChild(primaryButton(REVISIONS.sentenceReveal, reveal));
+        if (web) controls.appendChild(secondaryButton(REVISIONS.anotherSentence, load));
+
+        // On prépare déjà les phrases de la question suivante
+        const next = session.questions[session.index + 1];
+        if (web && next && phrasesModule) phrasesModule.loadSentences(next.word.chinese).catch(() => {});
+    }
+
+    // ----- Un problème : on propose des solutions -----
+    function problem(message) {
+        status.textContent = message;
+        status.style.color = "#8B1E2B";
+
+        controls.innerHTML = "";
+        controls.appendChild(secondaryButton(REVISIONS.retry, load));
+
+        if (hasExample(word)) {
+            controls.appendChild(secondaryButton(REVISIONS.useMyExample, () => showSentence(exampleSentence(word))));
+        }
+
+        controls.appendChild(secondaryButton(REVISIONS.drawSkip, skipQuestion));
+    }
+
+    // ----- Chercher une phrase (au hasard) -----
+    async function load() {
+        if (loading) return;
+        loading = true;
+
+        input.disabled = true;
+        controls.innerHTML = "";
+        sentenceLine.textContent = "";
+        status.style.color = "#82766F";
+        status.textContent = REVISIONS.searching;
+
+        try {
+            await phrasesReady;
+            if (stale()) return;
+
+            if (!phrasesModule) {
+                problem(REVISIONS.noPhrasesFile);
+                return;
+            }
+
+            const sentence = await phrasesModule.randomSentence(word.chinese);
+            if (stale()) return;
+
+            if (sentence) showSentence(sentence);
+            else problem(REVISIONS.noSentenceFound);
+        } catch (error) {
+            if (!stale()) problem(phrasesModule ? phrasesModule.describeError(error) : REVISIONS.sentenceError);
+        } finally {
+            loading = false;
+        }
+    }
+
+    // ----- Voir l'aide et le corrigé -----
+    function reveal() {
+        controls.innerHTML = "";
         input.disabled = true;
 
         // Le mot de la phrase, puis les autres mots du vocabulaire qu'on y retrouve
@@ -1408,7 +1550,7 @@ function renderSentence(question) {
         key.style.cssText = "margin: 0 0 12px; font-size: 16px; font-weight: 600; color: #453B37;";
         zone.appendChild(key);
 
-        const glosses = sentenceGlosses(word.example, session.all, word);
+        const glosses = sentenceGlosses(current.chinese, session.all, word);
 
         if (glosses.length > 0) {
             const title = el("p", "", REVISIONS.sentenceGlossTitle);
@@ -1427,7 +1569,46 @@ function renderSentence(question) {
             zone.appendChild(list);
         }
 
-        const compare = el("p", "", REVISIONS.sentenceCompare);
+        // Le corrigé
+        if (current.french) {
+            const correction = el("div");
+            correction.style.cssText = "margin: 0 0 12px; padding: 12px 16px; background: #EAF4EE; border-radius: 12px;";
+
+            const label = el("p", "", REVISIONS.correctionLabel);
+            label.style.cssText = "margin: 0 0 4px; font-size: 12px; font-weight: 600; letter-spacing: 1px; color: #1E6B3E;";
+            correction.appendChild(label);
+
+            const french = el("p", "", current.french);
+            french.style.cssText = "margin: 0; font-size: 18px; font-weight: 600; color: #1E6B3E;";
+            correction.appendChild(french);
+
+            if (current.pinyin) {
+                const pinyin = el("p", "", current.pinyin);
+                pinyin.style.cssText = "margin: 6px 0 0; font-size: 14px; color: #5E7A67;";
+                correction.appendChild(pinyin);
+            }
+
+            zone.appendChild(correction);
+        }
+
+        // La source de la phrase (obligatoire avec la licence de Tatoeba)
+        if (current.id && phrasesModule) {
+            const info = phrasesModule.attribution(current);
+            const source = el("p");
+            source.style.cssText = "margin: 0 0 14px; font-size: 12px;";
+
+            const link = document.createElement("a");
+            link.href = info.url;
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.textContent = info.text;
+            link.style.cssText = "color: #82766F;";
+
+            source.appendChild(link);
+            zone.appendChild(source);
+        }
+
+        const compare = el("p", "", current.french ? REVISIONS.sentenceCompareKey : REVISIONS.sentenceCompare);
         compare.style.cssText = "margin: 0 0 10px; font-size: 14px; color: #82766F;";
         zone.appendChild(compare);
 
@@ -1444,9 +1625,11 @@ function renderSentence(question) {
         choices.appendChild(primaryButton(REVISIONS.sentenceKnew, () => answer(true)));
         choices.appendChild(secondaryButton(REVISIONS.sentenceMissed, () => answer(false)));
         zone.appendChild(choices);
-    });
+    }
 
-    container.appendChild(reveal);
+    // ----- Départ -----
+    if (web) load();
+    else showSentence(exampleSentence(word));
 }
 
 // Vrai ou faux
