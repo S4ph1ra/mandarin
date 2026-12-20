@@ -155,7 +155,9 @@ const REVISION_MODES = [
     { value: "truefalse", label: "Vrai ou faux" },
     { value: "match", label: "Paires" },
     { value: "timed", label: "Chrono" },
-    { value: "eval", label: "Évaluation" }
+    { value: "eval", label: "Évaluation" },
+    { value: "draw", label: "Dessin des sinogrammes" },
+    { value: "sentence", label: "Traduction de phrases" }
 ];
 
 const REVISION_DIRECTIONS = [
