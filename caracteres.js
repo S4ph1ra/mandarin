@@ -9,12 +9,17 @@
 //      s'écrivent différemment (是, 事, 市 : shì), avec ou sans le ton
 // Sur chaque caractère qui n'est pas encore un mot à part, le bouton
 // « + Ajouter ce caractère » ouvre le formulaire d'ajout, déjà rempli.
+// Sur chaque caractère qui est un mot à part, le bouton ✎ change son sens.
 // Rien à saisir pour le reste : tout est calculé à partir de ton vocabulaire.
 // Les réglages et les textes sont juste en dessous.
 
-import { state, onStateChange } from "./state.js";
+import { writeBatch } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+import { db, userDoc, sendWrite } from "./firebase.js";
+import { state, notifyChange, onStateChange } from "./state.js";
 import { showPage } from "./navigation.js";
 import { el, openModal, closeModal, closeOnOutsideClick } from "./ui.js";
+import { CATEGORIES_COLLECTION, TEXTS } from "./config.js";
 
 // ---------- RÉGLAGES ET TEXTES (modifie ici) ----------
 const CARACTERES = {
@@ -90,6 +95,17 @@ const CARACTERES = {
     addSuggested: "suggérée",
     addCancel: "Annuler",
     noCategory: "Tu n'as pas encore de catégorie : crée-en une dans la page Vocabulaire, puis reviens.",
+
+    // ----- Modifier le sens d'un caractère -----
+    editTitleAttr: "Modifier le sens",
+    editTitle: (char) => "Sens de " + char,
+    editHelp: (char) => "C'est la traduction du mot " + char + " dans ton vocabulaire : elle sera modifiée partout où ce mot apparaît.",
+    editPlaceholder: "Sens en français",
+    editSave: "Enregistrer",
+    editCancel: "Annuler",
+    editEmpty: "Écris le sens du caractère.",
+    editNotFound: "Impossible de retrouver ce mot dans ton vocabulaire. Recharge la page et réessaie.",
+    editMaxLength: 120,
 
     storageKey: "mandarin-caracteres",   // mémorise ton dernier réglage
 
@@ -447,6 +463,115 @@ function chooseCategory(item) {
     openModal(overlay);
 }
 
+// ---------- MODIFIER LE SENS D'UN CARACTÈRE ----------
+
+// Change la traduction du mot à part (partout où il apparaît avec ce même sens). Retourne false s'il est introuvable.
+function applyMeaning(item, newMeaning) {
+    const affected = [];
+
+    state.categories.forEach(category => {
+        let changed = false;
+
+        category.words.forEach(word => {
+            if (String(word.chinese || "").trim() === item.char && String(word.translation || "").trim() === item.meaning) {
+                word.translation = newMeaning;
+                changed = true;
+            }
+        });
+
+        if (changed) affected.push(category);
+    });
+
+    if (affected.length === 0) return false;
+
+    // Toutes les catégories touchées sont enregistrées en une seule opération
+    const batch = writeBatch(db);
+    affected.forEach(category => batch.update(userDoc(CATEGORIES_COLLECTION, category.id), { words: category.words }));
+    sendWrite(batch.commit(), TEXTS.saveError);
+
+    notifyChange();
+    return true;
+}
+
+// La fenêtre « Sens de 子 »
+function editMeaning(item) {
+    const overlay = el("div", "modal-overlay");
+    const box = el("div", "modal-box");
+
+    function close() {
+        closeModal(overlay);
+        overlay.remove();
+    }
+
+    const top = el("div", "modal-header");
+    top.appendChild(el("h2", "", CARACTERES.editTitle(item.char)));
+    top.appendChild(button("✕", "modal-close", close));
+    box.appendChild(top);
+
+    box.appendChild(el("p", "modal-description", CARACTERES.editHelp(item.char)));
+
+    const input = el("input", "note-title-input");
+    input.type = "text";
+    input.value = item.meaning;
+    input.placeholder = CARACTERES.editPlaceholder;
+    input.maxLength = CARACTERES.editMaxLength;
+    input.style.cssText = "margin: 14px 0 6px; padding: 12px; font-size: 16px; font-weight: 400; box-sizing: border-box;";
+    box.appendChild(input);
+
+    function save() {
+        const value = input.value.trim();
+
+        if (!value) {
+            alert(CARACTERES.editEmpty);
+            input.focus();
+            return;
+        }
+
+        if (value !== item.meaning && !applyMeaning(item, value)) alert(CARACTERES.editNotFound);
+
+        close();
+    }
+
+    input.addEventListener("keydown", event => {
+        if (event.key === "Enter") save();
+    });
+
+    const actions = el("div", "modal-actions");
+    actions.appendChild(button(CARACTERES.editCancel, "secondary-btn", close));
+    actions.appendChild(button(CARACTERES.editSave, "add-category-btn", save));
+    box.appendChild(actions);
+
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    closeOnOutsideClick(overlay, close);
+    openModal(overlay);
+
+    input.focus();
+    input.select();
+}
+
+// Le petit bouton ✎
+function editMeaningButton(item) {
+    const edit = button("✎", "row-btn", event => {
+        event.stopPropagation();      // ne déplie pas la carte
+        editMeaning(item);
+    });
+
+    edit.title = CARACTERES.editTitleAttr;
+    edit.setAttribute("aria-label", CARACTERES.editTitleAttr);
+    edit.style.marginLeft = "6px";
+    return edit;
+}
+
+// « Seul : Fils ✎ »
+function meaningLine(item) {
+    const line = el("div");
+    line.style.cssText = "display: flex; align-items: center; margin-top: 8px; font-size: 13px; color: #453B37;";
+    line.appendChild(el("span", "", CARACTERES.meaningLabel + item.meaning));
+    line.appendChild(editMeaningButton(item));
+    return line;
+}
+
 // Le bouton « + Ajouter ce caractère » (seulement si le caractère n'est pas déjà un mot à part)
 function addCharacterButton(item) {
     const add = button(CARACTERES.addButton, "secondary-btn", event => {
@@ -631,9 +756,7 @@ function buildPage() {
 
         // Le sens du caractère, s'il est aussi dans ton vocabulaire comme mot à part
         if (item.alone) {
-            const meaning = el("div", "", CARACTERES.meaningLabel + item.meaning);
-            meaning.style.cssText = "margin-top: 8px; font-size: 13px; color: #453B37;";
-            card.appendChild(meaning);
+            card.appendChild(meaningLine(item));
         } else {
             card.appendChild(addCharacterButton(item));
         }
@@ -777,6 +900,7 @@ function buildPage() {
 
                 if (item.alone) {
                     detail.textContent = item.meaning;
+                    detail.appendChild(editMeaningButton(item));
                 } else {
                     detail.textContent = item.words.slice(0, 3).map(word => word.chinese + " " + word.translation).join(" · ");
                     detail.style.color = "#82766F";
